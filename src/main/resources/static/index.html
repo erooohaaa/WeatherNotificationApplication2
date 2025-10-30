@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Weather Notification System - Astana</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #74b9ff 0%, #0984e3 100%);
+            color: #2d3436;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+        }
+        h1 {
+            text-align: center;
+            color: #2d3436;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+        }
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 10px;
+            margin-bottom: 30px;
+        }
+        button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            background: #00b894;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+        }
+        .btn-gismeteo {
+            background: #e17055;
+        }
+        .btn-test {
+            background: #6c5ce7;
+        }
+        .btn-real-data {
+            background: #00b894 !important;
+            font-weight: bold;
+            border: 2px solid #00a085;
+        }
+        .strategy-active {
+            background: #0984e3 !important;
+            transform: scale(1.05);
+        }
+        #weather-data {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        .update {
+            background: white;
+            border-radius: 8px;
+            padding: 15px;
+            margin: 10px 0;
+            border-left: 4px solid #74b9ff;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .update-gismeteo {
+            border-left-color: #e17055;
+            background: #fff9f7;
+        }
+        .update-real-api {
+            border-left-color: #00b894;
+            background: #f0fff4;
+            border: 2px solid #00b894;
+        }
+        .weather-info {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+            margin-top: 10px;
+        }
+        .weather-item {
+            text-align: center;
+            padding: 10px;
+            background: #f1f3f4;
+            border-radius: 6px;
+        }
+        .weather-value {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #2d3436;
+        }
+        .weather-label {
+            font-size: 0.9em;
+            color: #636e72;
+            margin-top: 5px;
+        }
+        .api-badge {
+            display: inline-block;
+            background: #00b894;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.8em;
+            margin-left: 10px;
+        }
+        .gismeteo-badge {
+            display: inline-block;
+            background: #e17055;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.8em;
+            margin-left: 10px;
+        }
+        .system-status {
+            background: #e8f4fd;
+            border: 1px solid #b3e0ff;
+            border-radius: 8px;
+            padding: 15px;
+            margin: 15px 0;
+        }
+        .status-active {
+            color: #00b894;
+            font-weight: bold;
+        }
+        .status-inactive {
+            color: #e17055;
+        }
+        .test-section {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 8px;
+            padding: 15px;
+            margin: 15px 0;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Weather Notification System - Astana</h1>
+
+    <div class="system-status">
+        <strong>Current Status:</strong>
+        <span id="current-strategy">Not loaded</span> |
+        <span id="api-status">API: Checking...</span>
+    </div>
+
+    <div class="test-section">
+        <h3>Тестирование источников данных</h3>
+        <button onclick="testOpenWeather()" class="btn-test">Test OpenWeather API</button>
+        <button onclick="testGismeteo()" class="btn-test">Test Gismeteo Parsing</button>
+    </div>
+
+    <div class="controls">
+        <button onclick="requestUpdate()">Request Update</button>
+
+        <button id="realTimeBtn" onclick="switchStrategy('REAL_TIME')">Random Data</button>
+        <button id="scheduledBtn" onclick="switchStrategy('SCHEDULED')">Scheduled Data</button>
+        <button id="manualBtn" onclick="switchStrategy('MANUAL')">Manual Data</button>
+        <button id="gismeteoBtn" onclick="switchStrategy('ASTANA_GM')" class="btn-gismeteo">Gismeteo Astana</button>
+        <button id="openWeatherBtn" class="btn-real-data" onclick="switchStrategy('OPEN_WEATHER')">Real Weather API</button>
+        <button onclick="setManualData()">Set Manual Data</button>
+    </div>
+
+    <div id="weather-data">
+        <h2>Weather Updates</h2>
+        <div id="updates"></div>
+    </div>
+</div>
+
+<script>
+    const socket = new SockJS('/ws-weather');
+    const stompClient = Stomp.over(socket);
+
+    let currentStrategy = 'OPEN_WEATHER';
+    let lastRequestTime = 0;
+    const REQUEST_COOLDOWN = 3000;
+
+    const strategyToButtonId = {
+        'REAL_TIME': 'realTimeBtn',
+        'SCHEDULED': 'scheduledBtn',
+        'MANUAL': 'manualBtn',
+        'ASTANA_GM': 'gismeteoBtn',
+        'OPEN_WEATHER': 'openWeatherBtn'
+    };
+
+    stompClient.connect({}, function (frame) {
+        console.log('Connected: ' + frame);
+        stompClient.subscribe('/topic/weather-updates', function (message) {
+            const update = JSON.parse(message.body);
+            displayUpdate(update);
+        });
+
+        switchStrategy('OPEN_WEATHER');
+        updateSystemStatus();
+    });
+
+    function displayUpdate(update) {
+        const div = document.createElement('div');
+        div.className = 'update';
+
+        if (currentStrategy === 'ASTANA_GM') {
+            div.classList.add('update-gismeteo');
+        } else if (currentStrategy === 'OPEN_WEATHER') {
+            div.classList.add('update-real-api');
+        }
+
+        const isRealAPI = currentStrategy === 'OPEN_WEATHER';
+        const isGismeteo = currentStrategy === 'ASTANA_GM';
+        const sourceName = isRealAPI ? 'OpenWeatherMap API' :
+                          isGismeteo ? 'Gismeteo Astana' : 'Weather Update';
+
+        div.innerHTML = `
+            <h3>
+                ${sourceName}
+                ${isRealAPI ? '<span class="api-badge">REAL DATA</span>' : ''}
+                ${isGismeteo ? '<span class="gismeteo-badge">PARSING</span>' : ''}
+                - ${new Date(update.timestamp).toLocaleString()}
+            </h3>
+            <div class="weather-info">
+                <div class="weather-item">
+                    <div class="weather-value">${update.temperature?.toFixed(1) || 'N/A'}°C</div>
+                    <div class="weather-label">Temperature</div>
+                </div>
+                <div class="weather-item">
+                    <div class="weather-value">${update.humidity?.toFixed(1) || 'N/A'}%</div>
+                    <div class="weather-label">Humidity</div>
+                </div>
+                <div class="weather-item">
+                    <div class="weather-value">${update.pressure?.toFixed(1) || 'N/A'} hPa</div>
+                    <div class="weather-label">Pressure</div>
+                </div>
+            </div>
+            ${isRealAPI ?
+                '<div style="text-align:center;color:#00b894;font-style:italic;margin-top:10px;">Real-time data from OpenWeatherMap API</div>' :
+                isGismeteo ?
+                '<div style="text-align:center;color:#e17055;font-style:italic;margin-top:10px;">Data from Gismeteo website parsing</div>' :
+                ''
+            }
+        `;
+
+        const updatesContainer = document.getElementById('updates');
+        updatesContainer.innerHTML = '';
+        updatesContainer.appendChild(div);
+    }
+
+    function requestUpdate() {
+        const currentTime = Date.now();
+
+        if (currentTime - lastRequestTime < REQUEST_COOLDOWN) {
+            alert('Please wait 3 seconds before requesting another update');
+            return;
+        }
+
+        lastRequestTime = currentTime;
+        stompClient.send("/app/request-update", {});
+    }
+
+    function switchStrategy(strategy) {
+        currentStrategy = strategy;
+        fetch(`/api/weather/strategy/${strategy}`, { method: 'POST' })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                return response.text();
+            })
+            .then(message => {
+                document.querySelectorAll('button').forEach(btn => btn.classList.remove('strategy-active'));
+
+                const buttonId = strategyToButtonId[strategy];
+                if (buttonId) {
+                    const button = document.getElementById(buttonId);
+                    if (button) {
+                        button.classList.add('strategy-active');
+                    }
+                }
+
+                updateSystemStatus();
+                alert(`Strategy switched to: ${strategy}\n\nNow click "Request Update" to get new data.`);
+            })
+            .catch(error => {
+                alert('Error switching strategy: ' + error.message);
+            });
+    }
+
+    function setManualData() {
+        const temp = prompt('Enter temperature (°C):', '25.0');
+        const humidity = prompt('Enter humidity (%):', '65.0');
+        const pressure = prompt('Enter pressure (hPa):', '1013.0');
+        if (temp && humidity && pressure) {
+            fetch(`/api/weather/manual?temperature=${temp}&humidity=${humidity}&pressure=${pressure}`, { method: 'POST' })
+                .then(response => response.text())
+                .then(message => {
+                    alert(message);
+                    if (currentStrategy === 'MANUAL') {
+                        lastRequestTime = 0;
+                        requestUpdate();
+                    }
+                });
+        }
+    }
+
+    function testOpenWeather() {
+        fetch('/api/test/openweather')
+            .then(response => response.text())
+            .then(result => {
+                alert(result);
+            })
+            .catch(error => {
+                alert('OpenWeather API Test Failed:\n' + error.message);
+            });
+    }
+
+    function testGismeteo() {
+        fetch('/api/test/gismeteo')
+            .then(response => response.text())
+            .then(result => {
+                alert(result);
+            })
+            .catch(error => {
+                alert('Gismeteo Test Failed:\n' + error.message);
+            });
+    }
+
+    function updateSystemStatus() {
+        const strategyNames = {
+            'REAL_TIME': 'Random Data',
+            'SCHEDULED': 'Scheduled Data',
+            'MANUAL': 'Manual Data',
+            'ASTANA_GM': 'Gismeteo Parsing',
+            'OPEN_WEATHER': 'Real Weather API'
+        };
+
+        document.getElementById('current-strategy').textContent =
+            `Strategy: ${strategyNames[currentStrategy]}`;
+
+        fetch('/api/test/openweather')
+            .then(response => response.ok ? response.text() : Promise.reject('API error'))
+            .then(() => {
+                document.getElementById('api-status').innerHTML =
+                    '<span class="status-active"> OpenWeather: Working</span>';
+            })
+            .catch(() => {
+                document.getElementById('api-status').innerHTML =
+                    '<span class="status-inactive"> OpenWeather: Not Working</span>';
+            });
+    }
+
+    setInterval(updateSystemStatus, 30000);
+</script>
+</body>
+</html>
